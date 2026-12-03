@@ -8,3 +8,4 @@ pytest-django>=4.11
 dj-database-url>=3
 psycopg[binary]>=3.1,<4
 requests>=2.32
+hypothesis>=6
