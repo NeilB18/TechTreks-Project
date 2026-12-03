@@ -115,6 +115,8 @@ BOT_FORWARD_ALL = os.environ.get("BOT_FORWARD_ALL", "0") == "1"  # also send un-
 BOT_INLINE = os.environ.get("BOT_INLINE", "0") == "1"  # 1 = run the agent inside the webhook request (tests)
 # Chat times ("remind me at 9am") are the group's local time. One zone for now; per trip needs a Trip field.
 BOT_TIME_ZONE = os.environ.get("BOT_TIME_ZONE", "America/New_York")
+# The server posts due reminders on a background thread this often (seconds); 0 turns it off (use cron instead).
+BOT_REMINDER_EVERY_S = int(os.environ.get("BOT_REMINDER_EVERY_S", "60"))
 
 # The bot's and Add a trip's info lines, and every 500's traceback, to the server's output (errors
 # vanish otherwise when DEBUG is off).
