@@ -62,9 +62,14 @@ def _state(backend):
     return getattr(backend, "state", None) or backend
 
 
+PHOTO_DIR = ROOT / "tests" / "fixtures" / "photos"
+
+
 def make_event(turn: dict) -> ChatEvent:
+    # `photo: receipt-dinner.png` attaches a test photo, read by the real photo reader in live runs.
+    photos = [turn["photo"]] if isinstance(turn.get("photo"), str) else turn.get("photo") or []
     return ChatEvent(sender_id=turn["sender"], text=turn["text"], mentioned=turn.get("mentioned", True),
-                     time=turn.get("time"))
+                     time=turn.get("time"), image_urls=[(PHOTO_DIR / p).as_uri() for p in photos])
 
 
 # ----------------------------------------------------------------- matching

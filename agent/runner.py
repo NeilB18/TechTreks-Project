@@ -14,7 +14,7 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from agent import config
+from agent import config, photos
 from agent.backend.protocol import Backend, ToolError, dispatch, is_mutation
 from agent.enrich import enrich
 from agent.tools.schemas import ALL_TOOLS, BACKEND_TOOL_SCHEMAS
@@ -46,6 +46,7 @@ class ChatEvent:
     mentioned: bool = True
     time: str | None = None
     chat_user_id: str | None = None  # the sender's GroupMe user id, when the chat adapter knows it
+    image_urls: list[str] = field(default_factory=list)  # photos posted with the message (receipts)
 
 
 @dataclass
@@ -106,6 +107,8 @@ class TripAgent:
                     f"{(today + timedelta(n)):%a} {(today + timedelta(n)).isoformat()}" + (" (today)" if n == 0 else "")
                     for n in range(8)))
         lines.append(f"message: {ev.text}")
+        # Read once here and kept as text, so the history never holds an image.
+        lines += [f"photo: {photos.read_photo(self.client, url, self.model)}" for url in ev.image_urls[:3]]
         return (f"<trip_state>\n{json.dumps(state, sort_keys=True)}\n</trip_state>\n"
                 f"<event>\n" + "\n".join(lines) + "\n</event>")
 
