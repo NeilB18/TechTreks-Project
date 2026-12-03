@@ -7,6 +7,8 @@ through Model Studio's OpenAI-compatible endpoint.
 import json
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from difflib import SequenceMatcher
 from dataclasses import dataclass, field
@@ -33,6 +35,9 @@ BUDGET_CHECK_AFTER = {"log_expense", "edit_expense", "record_refund", "remove_me
 # sees with BOT_FORWARD_ALL on, for automatic expense logging).
 PLAN_TOOLS = {"save_idea", "add_activity", "remove_activity"}
 CONFIRM_WORDS = re.compile(r"\b(confirm|yes)\b", re.I)
+# Live evals: after a change the model often wrote its confirmation as plain text, which cost a nudge and a whole
+# extra model call (~2 s) before it sent it properly. Saying so in the tool result fixes most of that.
+REPLY_HINT = "Saved. Confirm it in the group now with send_message (last: true if nothing else is left); plain text isn't delivered."
 UNDELIVERED_NOTE = (
     "[runner] Your last text was not delivered: nobody sees text outside send_message. "
     "If it was meant for the group, send it now with send_message. If it wasn't meant to be sent, reply with nothing."
@@ -64,7 +69,8 @@ class TurnResult:
     outbox: list[dict] = field(default_factory=list)  # {"to": "group", "text": ...}
     stray_text: list[str] = field(default_factory=list)  # text outside send_message (not delivered)
     stop_reason: str | None = None
-    usage: list[dict] = field(default_factory=list)
+    usage: list[dict] = field(default_factory=list)  # one per model call, plus "seconds" and "thinking"
+    photo_seconds: float = 0.0  # time spent reading attached photos, before the first model call
 
 
 def make_client() -> OpenAI:
@@ -91,6 +97,7 @@ class TripAgent:
         # Set once a tool call changes trip data this turn. If the turn then fails, the bot must not rerun it,
         # or the change (an expense, a payback) would be saved twice.
         self.mutated = False
+        self.photo_seconds = 0.0
 
     def _event_text(self, ev: ChatEvent) -> str:
         state = self.backend.summary(self.trip_id)
@@ -108,7 +115,15 @@ class TripAgent:
                     for n in range(8)))
         lines.append(f"message: {ev.text}")
         # Read once here and kept as text, so the history never holds an image.
-        lines += [f"photo: {photos.read_photo(self.client, url, self.model)}" for url in ev.image_urls[:3]]
+        started = time.monotonic()
+        urls = ev.image_urls[:3]
+        if len(urls) > 1:  # read side by side: two receipts took ~6 s one after the other
+            with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+                read = list(pool.map(lambda u: photos.read_photo(self.client, u, self.model), urls))
+        else:
+            read = [photos.read_photo(self.client, u, self.model) for u in urls]
+        lines += [f"photo: {line}" for line in read]
+        self.photo_seconds = time.monotonic() - started
         return (f"<trip_state>\n{json.dumps(state, sort_keys=True)}\n</trip_state>\n"
                 f"<event>\n" + "\n".join(lines) + "\n</event>")
 
@@ -171,6 +186,29 @@ class TripAgent:
                     "it once they say so.")
         return (f"Not done: the group routed this to the leader ({leader}), so it only goes through on their message. "
                 f"Ask {leader} in the group, and do it once they approve.")
+
+    def _opt_out_guard(self, name: str, args: dict) -> str | None:
+        """Someone who opted out of a category but is named in exact amounts or percentages is asked first (the prompt
+        says so; split_with drops them by itself). A live eval logged Jake's $20 of a bar tab and asked afterwards."""
+        if name not in ("log_expense", "edit_expense"):
+            return None
+        fields = args if name == "log_expense" else (args.get("changes") or {})
+        named = set(fields.get("exact_amounts") or {}) | set(fields.get("percentages") or {})
+        category = fields.get("category")
+        if not named:
+            return None
+        summary = self.backend.summary(self.trip_id)
+        if category is None and name == "edit_expense":
+            category = next((e.get("category") for e in self.backend.get_trip(trip_id=self.trip_id)["expenses"]
+                             if e["expense_id"] == args.get("expense_id")), None)
+        opted = {pid for pid, cat in summary.get("category_opt_outs") or [] if cat == category}
+        waiting = sorted((named & opted) - set(fields.get("override_opt_outs") or []))
+        if not waiting or self._asked_last_turn():
+            return None
+        names = {m["id"]: m["name"] for m in summary["members"]}
+        who = ", ".join(names.get(p, p) for p in waiting)
+        return (f"Not logged yet: {who} opted out of {category}. Ask them in the group (@mention) whether to include "
+                f"them, and log it once they say yes, with override_opt_outs: {waiting}.")
 
     def _refund_guard(self, name: str) -> str | None:
         """Refunds are a big change (specs.md): the payer confirms the amount first, even when they're the
@@ -281,7 +319,7 @@ class TripAgent:
             args.setdefault("suggested_by", self.sender_id)  # the model never has to say who suggested it
         self._same_time_guard(name, args)
         blocked = (self._trip_guard(name, args) or self._payer_guard(name, args) or self._leader_guard(name, args)
-                   or self._refund_guard(name) or self._remove_guard(name, args))
+                   or self._opt_out_guard(name, args) or self._refund_guard(name) or self._remove_guard(name, args))
         if blocked:
             call.error = blocked
             return f"Error: {blocked}"
@@ -290,14 +328,26 @@ class TripAgent:
         except ToolError as e:
             call.error = str(e)
             return f"Error: {e}"
-        self.mutated = self.mutated or is_mutation(name, args)
+        mutation = is_mutation(name, args)
+        self.mutated = self.mutated or mutation
         summary = self.backend.summary(self.trip_id)
         enrich(call.result, args, summary)
+        if mutation and isinstance(call.result, dict) and "next_step" not in call.result and name not in BUDGET_CHECK_AFTER:
+            call.result["next_step"] = REPLY_HINT
         if name in BUDGET_CHECK_AFTER:
             self._attach_budget_warnings(name, call.result, summary, result)
         if name == "record_refund":
             self._attach_paid_back(call.result, summary)
         return json.dumps(call.result, default=str)
+
+    def _deliver_as_message(self, text: str, result: TurnResult) -> None:
+        text = text.replace("**", "")  # GroupMe shows markdown as-is; the model drops it in send_message too
+        args = json.dumps({"text": text, "last": True})
+        call_id = f"runner-{len(self.history)}"
+        self.history[-1] = {"role": "assistant", "content": "", "tool_calls": [
+            {"id": call_id, "type": "function", "function": {"name": "send_message", "arguments": args}}]}
+        content = self._run_tool("send_message", args, result)
+        self.history.append({"role": "tool", "tool_call_id": call_id, "content": content})
 
     def _set_payment_handle(self, args: dict, call: ToolCall) -> str:
         """Saved through add_member, which updates the member with this chat user id. Keyed on the sender's
@@ -351,7 +401,7 @@ class TripAgent:
         out["next_step"] = (
             f"Budgets were checked automatically. In the group, @mention each person in budget_warnings "
             f"({', '.join(warnings)}) with their warning." if warnings
-            else "Budgets were checked automatically: no warnings, so don't mention budgets.")
+            else "Budgets were checked automatically: no warnings, so don't mention budgets.") + " " + REPLY_HINT
 
     def handle(self, event: ChatEvent) -> TurnResult:
         result = TurnResult()
@@ -359,17 +409,21 @@ class TripAgent:
         self.event = event
         self.mutated = False
         self.history.append({"role": "user", "content": self._event_text(event)})
+        result.photo_seconds = round(self.photo_seconds, 2)
         self._trim_history()
         nudged = False
         fast = False
         for _ in range(config.MAX_TOOL_ROUNDS):
+            started = time.monotonic()
             resp = self._call(thinking=False if fast else None)
-            if resp.usage:
-                result.usage.append(resp.usage.model_dump())
             choice = resp.choices[0]
             msg = choice.message
             result.stop_reason = choice.finish_reason
             tool_calls = msg.tool_calls or []
+            if resp.usage:
+                result.usage.append({**resp.usage.model_dump(), "seconds": round(time.monotonic() - started, 2),
+                                     "thinking": self.enable_thinking and not fast,
+                                     "tools": [tc.function.name for tc in tool_calls]})
             assistant = {"role": "assistant", "content": msg.content or ""}
             if tool_calls:
                 assistant["tool_calls"] = [
@@ -380,6 +434,15 @@ class TripAgent:
             if msg.content and msg.content.strip():
                 result.stray_text.append(msg.content)
             if not tool_calls:
+                text = (msg.content or "").strip()
+                if config.DELIVER_STRAY and text and not result.outbox and event.mentioned and _reads_as_reply(text):
+                    # Live evals: on a turn someone asked for, plain text with nothing sent yet was the reply itself
+                    # nearly every time (the nudge below got the same words back, ~2 s later). Send it as if it had
+                    # come through send_message, history included, so a "Confirm?" still counts next turn.
+                    result.stray_text.remove(msg.content)
+                    self._deliver_as_message(text, result)
+                    result.stop_reason = "stray_delivered"
+                    break
                 # Text written outside send_message is never delivered. Rather than guessing whether it
                 # was meant to be sent, remind the model once to send it properly.
                 if msg.content and msg.content.strip() and not nudged and not result.outbox:
@@ -387,15 +450,39 @@ class TripAgent:
                     self.history.append({"role": "user", "content": UNDELIVERED_NOTE})
                     continue
                 break
+            sent_before = len(result.outbox)
             for tc in tool_calls:
                 content = self._run_tool(tc.function.name, tc.function.arguments, result)
                 self.history.append({"role": "tool", "tool_call_id": tc.id, "content": content})
+            only_messages = all(tc.function.name == "send_message" for tc in tool_calls)
+            if config.END_ON_LAST and only_messages and len(result.outbox) > sent_before \
+                    and len(result.outbox) - sent_before == len(tool_calls) and any(_is_last(tc) for tc in tool_calls):
+                # The model said this was its last step and every message went out: skip the follow-up call
+                # (~1.5 s), which would only have said "done".
+                result.stop_reason = "last_message"
+                break
             # Messages are usually the last step, so the next call only needs to say "done" or send
             # anything left: no thinking needed for that.
-            fast = config.FAST_FOLLOWUP and all(tc.function.name == "send_message" for tc in tool_calls)
+            fast = config.FAST_FOLLOWUP and only_messages
         else:
             result.stop_reason = "max_tool_rounds"
         return result
+
+
+# Notes to itself rather than to the group ("No reply needed", "Posted ✅", "I'll call send_message").
+NOT_A_REPLY = re.compile(r"^(no (reply|message|response)|nothing to|staying quiet|posted|sent|done\.?$)|send_message|\btool\b"
+                         r"|\bthe (user|sender)\b", re.I)
+
+
+def _reads_as_reply(text: str) -> bool:
+    return len(text) >= 12 and not NOT_A_REPLY.search(text)
+
+
+def _is_last(tc) -> bool:
+    try:
+        return json.loads(tc.function.arguments or "{}").get("last") is True
+    except (ValueError, AttributeError):
+        return False
 
 
 def _day_of(time_text: str) -> date | None:

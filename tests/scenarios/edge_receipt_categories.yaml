@@ -1,0 +1,102 @@
+kind: edge
+title: Receipt photos get the right category and payer (gas is TRANSPORT, a bar tab DRINKS, "Priya paid" means Priya)
+seed:
+  now: '2027-03-15T23:55:00'
+  trip:
+    id: miami
+    name: Miami Spring Break
+    status: ACTIVE
+    destination: Miami
+    start_date: '2027-03-14'
+    end_date: '2027-03-18'
+    base_currency: USD
+    leader: aarav
+    leader_approval: [member_changes, trip_changes]
+    auto_log_mode: mention_only
+  members:
+  - {id: aarav, name: Aarav, handle: '@aarav-venmo'}
+  - {id: jake, name: Jake, handle: '@jake-venmo'}
+  - {id: mia, name: Mia, handle: '@mia-venmo'}
+  - {id: priya, name: Priya, handle: '@priya-venmo'}
+turns:
+- sender: aarav
+  text: '@tripbot gas, split with everyone'
+  photo: receipt-gas.png
+  expect:
+    calls:
+    - name: log_expense
+      args:
+        paid_by: aarav
+        amount: 5825
+        category: TRANSPORT
+        split_with: [aarav, jake, mia, priya]
+    messages:
+    - to: group
+      contains: [$58.25]
+  golden:
+    calls:
+    - name: log_expense
+      args:
+        trip_id: miami
+        currency: USD
+        paid_by: aarav
+        amount: 5825
+        category: TRANSPORT
+        split_with: [aarav, jake, mia, priya]
+        description: Gas at Shell
+    messages:
+    - {to: group, text: 'Logged ⛽ Gas at Shell, $58.25, paid by Aarav, split 4 ways ($14.56 each).'}
+- sender: jake
+  text: '@tripbot last night''s bar tab, me mia and priya'
+  photo: receipt-bar.png
+  expect:
+    calls:
+    - name: log_expense
+      args:
+        paid_by: jake
+        amount: 11557
+        category: DRINKS
+        split_with: [jake, mia, priya]
+    messages:
+    - to: group
+      contains: [$115.57]
+  golden:
+    calls:
+    - name: log_expense
+      args:
+        trip_id: miami
+        currency: USD
+        paid_by: jake
+        amount: 11557
+        category: DRINKS
+        split_with: [jake, mia, priya]
+        description: Drinks at Blackbird Ordinary
+    messages:
+    - {to: group, text: 'Logged 🍸 Drinks at Blackbird Ordinary, $115.57, paid by Jake, split 3 ways ($38.52 each).'}
+- sender: mia
+  text: '@tripbot priya paid for this one, split between me and her'
+  photo: receipt-dinner.png
+  expect:
+    calls:
+    - name: log_expense
+      args:
+        paid_by: priya
+        amount: 21781
+        category: FOOD
+        split_with: [mia, priya]
+    messages:
+    - to: group
+      contains: [$217.81]
+  golden:
+    calls:
+    - name: log_expense
+      args:
+        trip_id: miami
+        currency: USD
+        paid_by: priya
+        amount: 21781
+        category: FOOD
+        split_with: [mia, priya]
+        description: Dinner at The Salty Pelican
+    messages:
+    - {to: group, text: 'Logged 🍽️ Dinner at The Salty Pelican, $217.81, paid by Priya, split with Mia ($108.90 each).'}
