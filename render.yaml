@@ -4,16 +4,15 @@ services:
   - type: web
     name: tripbot-api
     runtime: python
-    # Free for now (Dec 3). It sleeps after 15 idle minutes: the first chat message then waits about a minute,
-    # and reminders (a background thread in this process) don't go out while it sleeps. For real beta users, switch
-    # to starter (always on, ~$7/month) and move the migrate back to preDeployCommand.
-    plan: free
+    # Always on (~$7/month, from Dec 3). A free instance sleeps after 15 idle minutes: the first chat message then
+    # waits about a minute, and reminders (a background thread in this process) don't go out while it sleeps.
+    plan: starter
     region: oregon  # next to Supabase (us-west-2)
     branch: main
     buildCommand: pip install -r requirements.txt && python backend/manage.py collectstatic --noinput
-    # Free plans have no pre-deploy step, so migrations run at startup (a no-op when there's nothing new).
+    preDeployCommand: python backend/manage.py migrate --noinput
     # One process on purpose: each group's message queue lives in memory (backend/bot/worker.py). Threads are fine.
-    startCommand: python backend/manage.py migrate --noinput && gunicorn --chdir backend tripapi.wsgi --workers 1 --threads 8 --timeout 120 --bind 0.0.0.0:$PORT
+    startCommand: gunicorn --chdir backend tripapi.wsgi --workers 1 --threads 8 --timeout 120 --bind 0.0.0.0:$PORT
     healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
