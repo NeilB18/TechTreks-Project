@@ -243,8 +243,8 @@ def test_the_agent_gets_the_groups_local_time(bot, settings):
 
 
 def test_reminders_use_local_time_and_one_failure_doesnt_block_the_rest(bot, monkeypatch):
-    from bot.management.commands import send_due_reminders
-    monkeypatch.setattr(send_due_reminders, "local_now", lambda: "2027-03-14T09:00")
+    from bot import reminders
+    monkeypatch.setattr(reminders, "local_now", lambda: "2027-03-14T09:00")
     b = DjangoBackend()
     b.create_reminder(trip_id="miami", message="Boat at 9", due_at="2027-03-14T09:00", audience="all")
     b.create_reminder(trip_id="miami", message="Dinner at 9:30", due_at="2027-03-14T09:30", audience="all")
@@ -258,3 +258,24 @@ def test_reminders_use_local_time_and_one_failure_doesnt_block_the_rest(bot, mon
     call_command("send_due_reminders", stdout=out)
     # Retried; 9:30 isn't due yet.
     assert sorted(p["json"]["text"] for p in bot) == ["⏰ Reminder for @Mia: Bring ID", "⏰ Reminder: Boat at 9"]
+
+
+def test_only_the_serving_process_checks_reminders():
+    from bot.reminders import is_server_process
+    assert is_server_process(["manage.py", "runserver", "--noreload"], {})
+    assert is_server_process(["manage.py", "runserver"], {"RUN_MAIN": "true"})  # the reloader's child
+    assert not is_server_process(["manage.py", "runserver"], {})  # the reloader itself
+    assert is_server_process(["/venv/bin/gunicorn", "tripapi.wsgi"], {})
+    assert not is_server_process(["manage.py", "migrate"], {})
+    assert not is_server_process(["pytest"], {})
+
+
+def test_reminder_loop_starts_once(monkeypatch):
+    from bot import reminders
+    started = []
+    monkeypatch.setattr(reminders, "_started", False)
+    monkeypatch.setattr(reminders.threading, "Thread", lambda **kw: started.append(kw) or type("T", (), {"start": lambda s: None})())
+    assert reminders.start(60) and not reminders.start(60)
+    assert len(started) == 1 and started[0]["name"] == "reminders"
+    monkeypatch.setattr(reminders, "_started", False)
+    assert not reminders.start(0)  # turned off
