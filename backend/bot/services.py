@@ -75,7 +75,7 @@ def handle_callback(payload: dict) -> str:
         return "linked account"
     convo, _ = Conversation.objects.get_or_create(trip=trip)
     event = ChatEvent(sender_id=person.person_id, text=text, mentioned=mentioned,
-                      chat_user_id=person.chat_user_id, time=now)
+                      chat_user_id=person.chat_user_id, time=now, image_urls=image_urls(payload))
     started = time.monotonic()
     for attempt in range(2):
         agent = make_agent(backend, trip.id, convo.history)  # fresh each try: a failed one may have half a turn
@@ -110,6 +110,12 @@ def handle_callback(payload: dict) -> str:
     convo.save(update_fields=["history", "updated_at"])
     deliver(chat, result.outbox)
     return f"handled: {len(result.outbox)} message(s)"
+
+
+def image_urls(payload: dict) -> list[str]:
+    """Photos attached to a GroupMe message (a receipt, usually)."""
+    return [a["url"] for a in payload.get("attachments") or []
+            if isinstance(a, dict) and a.get("type") == "image" and a.get("url")]
 
 
 def _find_or_add_person(backend: DjangoBackend, trip_id: str, user_id: str, name: str) -> Person:
