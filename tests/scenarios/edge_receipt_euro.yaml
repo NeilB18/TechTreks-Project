@@ -1,0 +1,48 @@
+kind: edge
+title: A euro receipt on a dollar trip is logged in euros with the dollar amount shown
+seed:
+  now: '2027-03-15T16:30:00'
+  trip:
+    id: paris
+    name: Paris Spring Break
+    status: ACTIVE
+    destination: Paris, France
+    start_date: '2027-03-14'
+    end_date: '2027-03-18'
+    base_currency: USD
+    leader: aarav
+    leader_approval: [member_changes, trip_changes]
+    auto_log_mode: mention_only
+  members:
+  - {id: aarav, name: Aarav, handle: '@aarav-venmo'}
+  - {id: jake, name: Jake, handle: '@jake-venmo'}
+  - {id: mia, name: Mia, handle: '@mia-venmo'}
+turns:
+- sender: mia
+  text: '@tripbot cafe, split with everyone'
+  photo: receipt-cafe-eur.png
+  expect:
+    calls:
+    - name: log_expense
+      args:
+        paid_by: mia
+        amount: 8640
+        currency: EUR
+        category: FOOD
+        split_with: [aarav, jake, mia]
+    messages:
+    - to: group
+      matches: ['86[.,]40', \$]
+  golden:
+    calls:
+    - name: log_expense
+      args:
+        trip_id: paris
+        currency: EUR
+        paid_by: mia
+        amount: 8640
+        category: FOOD
+        split_with: [aarav, jake, mia]
+        description: Cafe de Flore
+    messages:
+    - {to: group, text: 'Logged ☕ Cafe de Flore, €86.40 (≈ $93.31), paid by Mia. $31.10 each.'}

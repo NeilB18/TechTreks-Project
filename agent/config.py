@@ -15,6 +15,11 @@ THINKING_BUDGET = int(os.environ["QWEN_THINKING_BUDGET"]) if os.environ.get("QWE
 # After a reply that only sends messages, the next call (usually just "done", sometimes a remaining message)
 # runs with thinking off: ~1.5s instead of ~8s. Ending the turn there instead dropped messages in the eval.
 FAST_FOLLOWUP = os.environ.get("QWEN_FAST_FOLLOWUP", "1") != "0"
+# send_message(last=true) ends the turn right there, without the follow-up call above (QWEN_END_ON_LAST=0 turns it off).
+END_ON_LAST = os.environ.get("QWEN_END_ON_LAST", "1") != "0"
+# On a turn someone asked for, plain text with nothing sent yet goes out as the reply instead of a nudge and another
+# model call (QWEN_DELIVER_STRAY=0 turns it off).
+DELIVER_STRAY = os.environ.get("QWEN_DELIVER_STRAY", "1") != "0"
 MAX_TOOL_ROUNDS = 15  # model calls per incoming chat message
 # The bot keeps one conversation per trip for the whole trip. Only the last turns are sent, and only the
 # newest message keeps its <trip_state> (older copies are stale), so a reply's cost doesn't grow with the trip.

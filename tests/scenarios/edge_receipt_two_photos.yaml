@@ -1,0 +1,64 @@
+kind: edge
+title: Two receipts in one message become two expenses
+seed:
+  now: '2027-03-15T23:55:00'
+  trip:
+    id: miami
+    name: Miami Spring Break
+    status: ACTIVE
+    destination: Miami
+    start_date: '2027-03-14'
+    end_date: '2027-03-18'
+    base_currency: USD
+    leader: aarav
+    leader_approval: [member_changes, trip_changes]
+    auto_log_mode: mention_only
+  members:
+  - {id: aarav, name: Aarav, handle: '@aarav-venmo'}
+  - {id: jake, name: Jake, handle: '@jake-venmo'}
+  - {id: mia, name: Mia, handle: '@mia-venmo'}
+  - {id: priya, name: Priya, handle: '@priya-venmo'}
+turns:
+- sender: jake
+  text: '@tripbot I paid both of these, split with everyone'
+  photo: [receipt-gas.png, receipt-bar.png]
+  expect:
+    calls:
+    - name: log_expense
+      args:
+        paid_by: jake
+        amount: 5825
+        category: TRANSPORT
+        split_with: [aarav, jake, mia, priya]
+    - name: log_expense
+      args:
+        paid_by: jake
+        amount: 11557
+        category: DRINKS
+        split_with: [aarav, jake, mia, priya]
+    messages:
+    - to: group
+      contains: [$58.25, $115.57]
+  golden:
+    calls:
+    - name: log_expense
+      args:
+        trip_id: miami
+        currency: USD
+        paid_by: jake
+        amount: 5825
+        category: TRANSPORT
+        split_with: [aarav, jake, mia, priya]
+        description: Gas at Shell
+    - name: log_expense
+      args:
+        trip_id: miami
+        currency: USD
+        paid_by: jake
+        amount: 11557
+        category: DRINKS
+        split_with: [aarav, jake, mia, priya]
+        description: Drinks at Blackbird Ordinary
+    messages:
+    - {to: group, text: 'Logged both: ⛽ Gas at Shell, $58.25, and 🍸 Drinks at Blackbird Ordinary, $115.57, paid by Jake, split
+        4 ways.'}

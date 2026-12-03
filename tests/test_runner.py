@@ -93,7 +93,29 @@ def test_history_keeps_only_the_last_turns(monkeypatch):
     assert sum("<trip_state>" in e for e in events) == 1
 
 
-def test_undelivered_text_gets_one_reminder():
+def test_reply_written_as_plain_text_is_sent_without_another_call():
+    scn = next(s for s in load_scenarios() if s.get("example") == "4a")
+    client = ScriptedClient([response("stop", "Logged! **$60** each.")])
+    agent = TripAgent(make_backend(scn), "miami", client=client)
+    r = agent.handle(ChatEvent(sender_id="mia", text="@tripbot dinner"))
+    assert r.outbox == [{"to": "group", "text": "Logged! $60 each."}]
+    assert len(client.requests) == 1 and r.stray_text == []
+    # Stored as a send_message call, so a question in it counts as "asked" on the next turn.
+    assert agent.history[-2]["tool_calls"][0]["function"]["name"] == "send_message"
+    assert agent.history[-1] == {"role": "tool", "tool_call_id": agent.history[-2]["tool_calls"][0]["id"],
+                                 "content": '{"sent": true}'}
+
+
+def test_note_to_itself_is_not_sent():
+    scn = next(s for s in load_scenarios() if s.get("example") == "4a")
+    client = ScriptedClient([response("stop", "No reply needed, that's small talk."), response("stop", "")])
+    agent = TripAgent(make_backend(scn), "miami", client=client)
+    r = agent.handle(ChatEvent(sender_id="mia", text="@tripbot lol"))
+    assert r.outbox == []
+
+
+def test_undelivered_text_gets_one_reminder(monkeypatch):
+    monkeypatch.setattr("agent.config.DELIVER_STRAY", False)
     scn = next(s for s in load_scenarios() if s.get("example") == "4a")
     client = ScriptedClient([
         response("stop", "Logged! $60 each."),
@@ -431,3 +453,34 @@ def test_tool_calls_stay_on_this_chats_trip():
     assert r.tool_calls[2].error is None and r.tool_calls[2].input["trip_id"] == "miami"  # filled in
     assert [e.id for e in backend.trips["cancun"].expenses] == ["e9"]
     assert len(backend.trips["miami"].expenses) == 2
+
+
+def test_opted_out_person_in_exact_amounts_is_asked_first():
+    from agent.backend.core.engine import TripEngine
+    b = TripEngine()
+    b.load_seed({**DINNER_TRIP, "exclusions": [["jake", "DRINKS"]]})
+    args = {"paid_by": "aarav", "amount": 9000, "currency": "USD", "description": "Bar tab", "category": "DRINKS",
+            "exact_amounts": {"aarav": 4000, "mia": 3000, "jake": 2000}}
+    client = ScriptedClient([
+        response("tool_calls", None, tool_call("t1", "log_expense", args)),
+        response("tool_calls", None, tool_call("t2", "send_message", {"text": "@Jake include you?", "last": True})),
+    ])
+    agent = TripAgent(b, "miami", client=client)
+    r = agent.handle(ChatEvent(sender_id="aarav", text="@tripbot bar tab $90, I had $40, Mia $30, Jake $20"))
+    assert "opted out of DRINKS" in r.tool_calls[0].error
+    assert len(b.get_trip(trip_id="miami")["expenses"]) == 1  # nothing logged
+    # Once they're asked, and with override_opt_outs, it goes through.
+    client.responses += [
+        response("tool_calls", None, tool_call("t3", "log_expense", {**args, "override_opt_outs": ["jake"]})),
+        response("tool_calls", None, tool_call("t4", "send_message", {"text": "Logged", "last": True})),
+    ]
+    r = agent.handle(ChatEvent(sender_id="jake", text="@tripbot yes include me"))
+    assert r.tool_calls[0].error is None
+    assert len(b.get_trip(trip_id="miami")["expenses"]) == 2
+
+
+def test_receipt_numbers_given_as_text():
+    from agent.photos import describe
+    assert describe({"is_receipt": True, "merchant": "Bar", "total": "$115.57"}) == "receipt from Bar: total $115.57"
+    assert "EUR 86.40" in describe({"is_receipt": True, "currency": "EUR", "total": "86,40"})
+    assert "couldn't be read" in describe({"is_receipt": False, "what_it_shows": "an unreadable receipt"})

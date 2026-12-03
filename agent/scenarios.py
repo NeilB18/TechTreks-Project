@@ -244,7 +244,13 @@ def run_scenario(scn: dict, agent_factory=None, dump_name: str | None = None, ba
                            for c in tr.tool_calls],
             "outbox": tr.outbox, "stray_text": tr.stray_text, "stop_reason": tr.stop_reason,
             "seconds": round(time.monotonic() - started, 2), "model_calls": len(tr.usage),
-            "tokens": _token_totals(tr.usage), "failures": turn_fails})
+            "tokens": _token_totals(tr.usage), "failures": turn_fails,
+            "photo_seconds": getattr(tr, "photo_seconds", 0),
+            "calls": [{"seconds": u.get("seconds"), "thinking": u.get("thinking"), "prompt": u.get("prompt_tokens"),
+                       "completion": u.get("completion_tokens"),
+                       "reasoning": ((u.get("completion_tokens_details") or {}).get("reasoning_tokens")),
+                       "cached": ((u.get("prompt_tokens_details") or {}).get("cached_tokens")), "tools": u.get("tools")}
+                      for u in tr.usage if u]})
     if dump_name:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         (OUT_DIR / f"{dump_name}.json").write_text(json.dumps(transcript, indent=2, default=str))

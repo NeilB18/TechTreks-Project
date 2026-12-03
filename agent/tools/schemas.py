@@ -199,7 +199,9 @@ BACKEND_TOOL_SCHEMAS = [
 SEND_MESSAGE = _tool(
     "send_message",
     "The only way to talk: posts in the group chat. Tag people with @Name when a message is for them.",
-    {"text": {"type": "string"}},
+    {"text": {"type": "string"},
+     "last": {"type": "boolean", "description": "true if this is the last thing you do this turn (the usual case): "
+              "the turn ends once it's sent. Leave it out if you still have messages to send or tools to call."}},
     ["text"])
 
 SET_PAYMENT_HANDLE = _tool(
