@@ -1,0 +1,57 @@
+# Render blueprint for the Django backend (API + GroupMe bot + reminders). The site stays on Vercel, the database on Supabase.
+# Render dashboard: New > Blueprint > this repo. Then fill in the variables marked sync: false (values are in the laptop's .env).
+services:
+  - type: web
+    name: tripbot-api
+    runtime: python
+    # Always on. A free instance sleeps after 15 idle minutes: the first chat message then waits about a minute,
+    # and reminders (a background thread in this process) don't go out while it sleeps.
+    plan: starter
+    region: oregon  # next to Supabase (us-west-2)
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install -r requirements.txt && python backend/manage.py collectstatic --noinput
+    preDeployCommand: python backend/manage.py migrate --noinput
+    # One process on purpose: each group's message queue lives in memory (backend/bot/worker.py). Threads are fine.
+    startCommand: gunicorn --chdir backend tripapi.wsgi --workers 1 --threads 8 --timeout 120 --bind 0.0.0.0:$PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.6"
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        value: ".onrender.com,localhost"
+      - key: DJANGO_TRUST_FORWARDED_PROTO
+        value: "1"
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        value: https://tripbot-pearl.vercel.app
+      - key: FRONTEND_URL
+        value: https://tripbot-pearl.vercel.app
+      - key: TRIP_PAGE_URL
+        value: https://tripbot-pearl.vercel.app
+      - key: BOT_MENTION
+        value: "@tripbot"
+      - key: BOT_TIME_ZONE
+        value: America/New_York
+      # Secrets: set these in the dashboard, never in this file.
+      - key: DATABASE_URL          # Supabase session pooler string
+        sync: false
+      - key: DASHSCOPE_API_KEY
+        sync: false
+      - key: QWEN_BASE_URL
+        sync: false
+      - key: AGENT_API_TOKEN       # same value as TRIP_API_TOKEN on Vercel
+        sync: false
+      - key: GROUPME_CALLBACK_SECRET
+        sync: false
+      - key: GROUPME_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: BACKEND_PUBLIC_URL    # this service's https://<name>.onrender.com, once Render shows it
+        sync: false

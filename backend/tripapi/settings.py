@@ -1,6 +1,7 @@
 """Django settings. Secrets and deployment values come from environment variables (see .env.example)."""
 
 import os
+import sys
 from pathlib import Path
 
 import dj_database_url
@@ -9,6 +10,10 @@ from agent.env import load_env
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_env()  # repo-root .env (gitignored); added by Romir for local keys
+# Under pytest, never touch the live setup that .env points at: Django would build its test database
+# on Supabase (and leave "test_postgres" behind), and every API call would 403 on the real agent token.
+# Settings load before any conftest runs, so this has to live here.
+TESTING = "pytest" in sys.modules
 
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or ("dev-only-insecure-key" if DEBUG else None)
@@ -26,7 +31,7 @@ if os.environ.get("DJANGO_TRUST_FORWARDED_PROTO") == "1":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Shared secret the agent sends as "Authorization: Bearer <token>" on /api/tools and /api/trips.
-AGENT_API_TOKEN = os.environ.get("AGENT_API_TOKEN") or ("dev-agent-token" if DEBUG else None)
+AGENT_API_TOKEN = "dev-agent-token" if TESTING else os.environ.get("AGENT_API_TOKEN") or ("dev-agent-token" if DEBUG else None)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -55,6 +60,8 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
 ]
+if not DEBUG:  # hosted: serve the admin's CSS/JS from STATIC_ROOT (no separate file server); locally runserver does it
+    MIDDLEWARE.insert(1, "whitenoise.middleware.WhiteNoiseMiddleware")
 
 # Sign-in is Google only (django-allauth), no passwords. Credentials come from a
 # Google Cloud OAuth client; see docs/google-signin.md.
@@ -100,7 +107,10 @@ TEMPLATES = [{
 }]
 
 # SQLite locally; set DATABASE_URL (e.g. the Supabase Postgres connection string) to switch.
-DATABASES = {"default": dj_database_url.config(default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}")}
+# Hosted (Render), connections are kept for 60 s instead of reopened on every request.
+DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"} if TESTING
+             else dj_database_url.config(default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}", conn_max_age=0 if DEBUG else 60,
+                                         conn_health_checks=True)}
 
 # GroupMe bot. The callback URL to register with GroupMe is
 # https://<host>/groupme/callback/<GROUPME_CALLBACK_SECRET>.
@@ -150,4 +160,5 @@ LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_TZ = True
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"  # collectstatic writes here on deploy (render.yaml)
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
