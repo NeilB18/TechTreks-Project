@@ -28,7 +28,7 @@ From a live run ([docs/demo-transcript.md](docs/demo-transcript.md)):
 | **Romir Basu** | Full stack |
 | **Shriya Ummaneni** | Full stack |
 | **Roger Peng** | Full stack |
-| **Neil Bhattacharyya** | Full stack |
+| **Neil Bhattacharyya** | Product Manager
 
 ## Slides
 
